@@ -735,6 +735,8 @@ const IMAGE_PARAMS: SupportedParameter[] = [
 ]
 
 const VIDEO_PARAMS: SupportedParameter[] = [
+  // TFD PATCH: upstream listed duration/aspect_ratio/fps, none of which our
+  // /v1/videos endpoint accepts. These are the fields it actually takes.
   {
     name: 'prompt',
     type: 'string',
@@ -742,24 +744,21 @@ const VIDEO_PARAMS: SupportedParameter[] = [
     descriptionKey: 'Text description of the desired video',
   },
   {
-    name: 'duration',
+    name: 'seconds',
     type: 'integer',
-    range: '1 ~ 60',
-    descriptionKey: 'Video length in seconds',
+    required: true,
+    descriptionKey: 'Clip length in seconds, and the unit you are billed in',
   },
   {
-    name: 'aspect_ratio',
-    type: 'enum',
-    enumValues: ['16:9', '9:16', '1:1'],
-    defaultValue: '16:9',
-    descriptionKey: 'Output aspect ratio',
+    name: 'image_reference',
+    type: 'string',
+    descriptionKey:
+      'JSON string of reference frames: one object is the first frame, a two-item array is first and last frame (list order is what says which)',
   },
   {
-    name: 'fps',
+    name: 'seed',
     type: 'integer',
-    range: '8 ~ 60',
-    defaultValue: 24,
-    descriptionKey: 'Frames per second',
+    descriptionKey: 'Deterministic sampling seed (best-effort)',
   },
 ]
 
@@ -772,6 +771,14 @@ type ApiCategory = 'reasoning' | 'embedding' | 'image' | 'video' | 'chat'
  * need to distinguish them so the request-parameter table is accurate.
  */
 function apiCategoryOf(model: PricingModel): ApiCategory {
+  // TFD PATCH: upstream decided modality purely from a regex over the model
+  // NAME, so our video models were documented with the chat contract --
+  // `ltx-2.5` matched nothing and fell through to chat, `minimax-h3` matched
+  // /mini/ and was called a "fast" chat model. A per-second billing schema is
+  // the server's own statement that this is a duration-billed video model, so
+  // trust that first; it also means a future video model classifies itself
+  // without editing this fork.
+  if (model.billing_usage_schema?.seconds) return 'video'
   const profile = PROFILE_BY_NAME(model.model_name)
   if (profile === 'embedding' || profile === 'reasoning') return profile
   if (profile === 'image') {
@@ -806,30 +813,17 @@ export type RateLimit = {
 }
 
 /** Build per-group RPM / TPM / RPD limits for the model. */
-export function buildRateLimits(model: PricingModel): RateLimit[] {
-  const groups = (model.enable_groups ?? []).filter((g) => g && g !== 'auto')
-  const targets = groups.length > 0 ? groups : ['default']
-  const cat = apiCategoryOf(model)
-  const baseSeed = hashStringToSeed(`${model.model_name}:rl`)
-  const isHeavy = cat === 'image' || cat === 'video'
-  const isLight = cat === 'embedding'
-  const baseRpm = isHeavy ? 60 : isLight ? 5_000 : 500
-  const baseTpm = isHeavy ? 0 : isLight ? 1_000_000 : 200_000
-  const baseRpd = isHeavy ? 1_000 : isLight ? 100_000 : 10_000
-
-  return targets
-    .slice()
-    .sort((a, b) => a.localeCompare(b))
-    .map((group) => {
-      const rand = seededRandom(baseSeed ^ hashStringToSeed(group))
-      const tier = 0.6 + rand() * 1.4
-      return {
-        group,
-        rpm: Math.round((baseRpm * tier) / 10) * 10,
-        tpm: baseTpm === 0 ? 0 : Math.round((baseTpm * tier) / 1_000) * 1_000,
-        rpd: Math.round((baseRpd * tier) / 100) * 100,
-      }
-    })
+export function buildRateLimits(_model: PricingModel): RateLimit[] {
+  // TFD PATCH: upstream generated this table with seededRandom() from a hash of
+  // the model name -- `tier = 0.6 + rand() * 1.4` over hardcoded per-modality
+  // bases. Nothing here ever came from a configured limit, yet it rendered on a
+  // PUBLIC page as though it were our published quota (ltx-2.5 read
+  // "850 RPM / 338K TPM"; TPM is not even a unit that applies to a model billed
+  // per second of video). We do not publish per-model rate limits, so the honest
+  // value is none: RateLimitsSection early-returns on an empty list and the
+  // section disappears. Restore upstream's generator only if it is ever fed by
+  // real configuration.
+  return []
 }
 
 /** Format an integer rate-limit value compactly. */

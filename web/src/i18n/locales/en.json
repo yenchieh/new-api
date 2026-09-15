@@ -4,6 +4,8 @@
     "1000": "1000",
     "10000": "10000",
     "_copy": "_copy",
+    "Clip length in seconds, and the unit you are billed in": "Clip length in seconds, and the unit you are billed in",
+    "JSON string of reference frames: one object is the first frame, a two-item array is first and last frame (list order is what says which)": "JSON string of reference frames: one object is the first frame, a two-item array is first and last frame (list order is what says which)",
     "，": ", ",
     ", and": ", and",
     "，and ": ", and ",

@@ -4,6 +4,8 @@
     "1000": "1000",
     "10000": "10000",
     "_copy": "_複製",
+    "Clip length in seconds, and the unit you are billed in": "影片長度（秒），也是計費單位",
+    "JSON string of reference frames: one object is the first frame, a two-item array is first and last frame (list order is what says which)": "參考圖的 JSON 字串：單一物件為首幀，兩個元素的陣列為首幀與尾幀（順序即語義）",
     "，": "，",
     ", and": "，和",
     "，and ": "，並",
