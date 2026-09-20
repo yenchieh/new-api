@@ -7,7 +7,8 @@
 import { describe, expect, it } from 'bun:test'
 
 import type { PricingModel } from '../types'
-import { buildRateLimits, buildSupportedParameters } from './mock-stats'
+import { endpointsForModel } from './api-endpoints'
+import { apiCategoryOf, buildRateLimits, buildSupportedParameters } from './mock-stats'
 
 const model = (over: Partial<PricingModel>): PricingModel =>
   ({ id: 1, model_name: 'x', quota_type: 1, enable_groups: ['default'], ...over }) as PricingModel
@@ -31,6 +32,52 @@ describe('TFD patch', () => {
     expect(names).not.toContain('temperature')   // upstream gave video models the chat contract
     expect(names).not.toContain('fps')           // and our endpoint takes none of these
     expect(names).not.toContain('duration')
+  })
+
+  // Card 89: the server says `openai` for every model on an OpenAI-type channel,
+  // so the API tab showed a chat sample for speech, image, edit and video models.
+  const GENERIC = { openai: { path: '/v1/chat/completions', method: 'POST' } }
+  const paths = (m: PricingModel) => endpointsForModel(m, GENERIC).map((e) => e.path)
+
+  it('documents a text-to-speech model with the speech endpoint and parameters', () => {
+    const tts = model({
+      model_name: 'qwen3-tts',
+      tags: 'audio,text-to-speech,繁中,實測數據',
+      supported_endpoint_types: ['openai'],
+    })
+    expect(apiCategoryOf(tts)).toBe('audio')
+    expect(paths(tts)).toEqual(['/v1/audio/speech'])
+    const names = buildSupportedParameters(tts).map((p) => p.name)
+    expect(names).toContain('input')
+    expect(names).toContain('voice')
+    expect(names).not.toContain('temperature')
+    expect(names).not.toContain('messages')
+  })
+
+  it('routes image, image-edit and video models to their own endpoints', () => {
+    const gen = model({ model_name: 'qwen-image', tags: 'image,text-to-image', supported_endpoint_types: ['openai'] })
+    const edit = model({ model_name: 'qwen-image-edit', tags: 'image,image-edit', supported_endpoint_types: ['openai'] })
+    const vid = model({ model_name: 'ltx-2.5', tags: 'video,text-to-video,audio,首幀', supported_endpoint_types: ['openai'] })
+    expect(paths(gen)).toEqual(['/v1/images/generations'])
+    expect(paths(edit)).toEqual(['/v1/images/edits'])
+    expect(paths(vid)).toEqual(['/v1/videos'])
+    expect(buildSupportedParameters(edit).map((p) => p.name)).toContain('image')
+  })
+
+  it('a video model that also carries an audio tag is video, not speech', () => {
+    const h3 = model({ model_name: 'minimax-h3', tags: 'video,text-to-video,image-to-video,audio,首幀', supported_endpoint_types: ['openai'] })
+    expect(apiCategoryOf(h3)).toBe('video')
+    expect(paths(h3)).toEqual(['/v1/videos'])
+  })
+
+  it('keeps the chat endpoint for chat models and a specific server type as-is', () => {
+    const chat = model({ model_name: 'qwen3.8-27b', tags: 'chat,low-latency', supported_endpoint_types: ['openai'] })
+    expect(paths(chat)).toEqual(['/v1/chat/completions'])
+    const claude = model({ model_name: 'claude-tts-hypothetical', tags: 'audio', supported_endpoint_types: ['anthropic'] })
+    expect(endpointsForModel(claude, { anthropic: { path: '/v1/messages', method: 'POST' } }).map((e) => e.path))
+      .toEqual(['/v1/messages'])
+    // no server path at all -> nothing to show, same as upstream
+    expect(endpointsForModel(chat, {})).toEqual([])
   })
 
   it('leaves chat and image models alone', () => {

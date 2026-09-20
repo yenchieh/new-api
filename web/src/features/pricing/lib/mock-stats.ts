@@ -762,7 +762,81 @@ const VIDEO_PARAMS: SupportedParameter[] = [
   },
 ]
 
-type ApiCategory = 'reasoning' | 'embedding' | 'image' | 'video' | 'chat'
+// TFD PATCH (card 89): two more API shapes. `audio` is text-to-speech
+// (/v1/audio/speech) and `image-edit` is /v1/images/edits — both were being
+// documented with the chat contract because the server reports the generic
+// `openai` endpoint type for every model on an OpenAI-type channel.
+export type ApiCategory =
+  | 'reasoning'
+  | 'embedding'
+  | 'image'
+  | 'image-edit'
+  | 'video'
+  | 'audio'
+  | 'chat'
+
+const TTS_PARAMS: SupportedParameter[] = [
+  // TFD PATCH (card 89): what /v1/audio/speech takes on this gateway.
+  {
+    name: 'input',
+    type: 'string',
+    required: true,
+    descriptionKey: 'Text to synthesize; billed per character',
+  },
+  {
+    name: 'voice',
+    type: 'string',
+    descriptionKey:
+      'Speaker name. The valid list is model-specific (see the description); an unknown name returns 400 with the list, and omitting it uses the server default',
+  },
+  {
+    name: 'response_format',
+    type: 'string',
+    defaultValue: 'wav',
+    descriptionKey: 'Audio container of the response: wav, mp3 or pcm',
+  },
+  {
+    name: 'speed',
+    type: 'number',
+    defaultValue: 1,
+    descriptionKey: 'Playback speed multiplier',
+  },
+]
+
+const IMAGE_EDIT_PARAMS: SupportedParameter[] = [
+  // TFD PATCH (card 89): /v1/images/edits is multipart — the image travels
+  // with the prompt — and the result comes back as b64_json.
+  {
+    name: 'image',
+    type: 'string',
+    required: true,
+    descriptionKey:
+      'Source image as a multipart file field (PNG, JPEG or WEBP); repeat the field to send several',
+  },
+  {
+    name: 'prompt',
+    type: 'string',
+    required: true,
+    descriptionKey: 'Editing instruction (what to change, what to keep)',
+  },
+  {
+    name: 'size',
+    type: 'string',
+    descriptionKey: 'Output image size, e.g. 1024x1024',
+  },
+  {
+    name: 'n',
+    type: 'integer',
+    defaultValue: 1,
+    descriptionKey: 'Number of images to generate',
+  },
+  {
+    name: 'response_format',
+    type: 'string',
+    defaultValue: 'b64_json',
+    descriptionKey: 'How to deliver the result; this gateway returns b64_json',
+  },
+]
 
 /**
  * Refine the broad PROFILE_BY_NAME bucket into an API-shape category. The
@@ -770,7 +844,7 @@ type ApiCategory = 'reasoning' | 'embedding' | 'image' | 'video' | 'chat'
  * together (because their performance profiles overlap); for the API tab we
  * need to distinguish them so the request-parameter table is accurate.
  */
-function apiCategoryOf(model: PricingModel): ApiCategory {
+export function apiCategoryOf(model: PricingModel): ApiCategory {
   // TFD PATCH: upstream decided modality purely from a regex over the model
   // NAME, so our video models were documented with the chat contract --
   // `ltx-2.5` matched nothing and fell through to chat, `minimax-h3` matched
@@ -779,9 +853,27 @@ function apiCategoryOf(model: PricingModel): ApiCategory {
   // trust that first; it also means a future video model classifies itself
   // without editing this fork.
   if (model.billing_usage_schema?.seconds) return 'video'
+  // TFD PATCH (card 89): next, the operator's own tags. The FIRST tag is the
+  // modality on this gateway (chat / image / video / audio), and `image-edit`
+  // / `text-to-speech` name the exact API shape. A tag beats a name regex: a
+  // video model that also carries an `audio` tag (synchronised sound) is not
+  // a speech model, and `qwen-image-edit` is not a generator.
+  const tags = (model.tags ?? '')
+    .toLowerCase()
+    .split(',')
+    .map((t) => t.trim())
+    .filter(Boolean)
+  const name = (model.model_name ?? '').toLowerCase()
+  if (tags.includes('text-to-speech') || tags[0] === 'audio') return 'audio'
+  if (tags.includes('image-edit')) return 'image-edit'
+  if (tags[0] === 'video') return 'video'
+  if (tags[0] === 'image') return /edit/.test(name) ? 'image-edit' : 'image'
+  if (tags[0] === 'chat') return /o1|o3|o4|reasoning|thinking|deepseek-r/.test(name) ? 'reasoning' : 'chat'
+  if (/tts|text-to-speech|speech/.test(name)) return 'audio'
   const profile = PROFILE_BY_NAME(model.model_name)
   if (profile === 'embedding' || profile === 'reasoning') return profile
   if (profile === 'image') {
+    if (/edit/.test(name)) return 'image-edit'
     return /sora|veo|kling|pika|video|wan-|hunyuanvideo/i.test(model.model_name)
       ? 'video'
       : 'image'
@@ -801,7 +893,9 @@ export function buildSupportedParameters(
   if (cat === 'reasoning') return REASONING_PARAMS
   if (cat === 'embedding') return EMBEDDING_PARAMS
   if (cat === 'image') return IMAGE_PARAMS
+  if (cat === 'image-edit') return IMAGE_EDIT_PARAMS
   if (cat === 'video') return VIDEO_PARAMS
+  if (cat === 'audio') return TTS_PARAMS
   return COMMON_CHAT_PARAMS
 }
 

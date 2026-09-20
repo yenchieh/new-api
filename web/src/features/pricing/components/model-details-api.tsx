@@ -46,7 +46,7 @@ import {
   formatRateLimit,
   type SupportedParameter,
 } from '../lib/mock-stats'
-import { replaceModelInPath } from '../lib/model-helpers'
+import { endpointsForModel } from '../lib/api-endpoints'
 import type { PricingModel } from '../types'
 
 // ---------------------------------------------------------------------------
@@ -352,12 +352,15 @@ function buildEmbeddingSample(lang: Lang, ctx: SampleContext): string {
 }
 
 function buildImageSample(lang: Lang, ctx: SampleContext): string {
+  // TFD PATCH (card 89): ask for b64_json and decode it. This gateway returns
+  // the image inline and leaves `url` empty, so upstream's `print(data[0].url)`
+  // printed nothing.
   const url = `${ctx.baseUrl}${ctx.endpointPath}`
   const prompt = 'A serene koi pond at sunset, ukiyo-e style.'
 
   if (lang === 'curl') {
     const body = JSON.stringify(
-      { model: ctx.modelName, prompt, size: '1024x1024', n: 1 },
+      { model: ctx.modelName, prompt, size: '1024x1024', n: 1, response_format: 'b64_json' },
       null,
       2
     )
@@ -365,11 +368,13 @@ function buildImageSample(lang: Lang, ctx: SampleContext): string {
       `curl ${url} \\`,
       `  -H "Authorization: Bearer $${ctx.apiKeyEnv}" \\`,
       `  -H "Content-Type: application/json" \\`,
-      `  -d '${body.replace(/\n/g, '\n     ')}'`,
+      `  -d '${body.replaceAll('\n', '\n     ')}' \\`,
+      `  | jq -r '.data[0].b64_json' | base64 -d > image.png`,
     ].join('\n')
   }
   if (lang === 'python') {
     return [
+      'import base64',
       'from openai import OpenAI',
       '',
       `client = OpenAI(base_url="${ctx.baseUrl}/v1", api_key="<YOUR_API_KEY>")`,
@@ -379,13 +384,16 @@ function buildImageSample(lang: Lang, ctx: SampleContext): string {
       `    prompt="${prompt}",`,
       `    size="1024x1024",`,
       `    n=1,`,
+      `    response_format="b64_json",`,
       ')',
       '',
-      'print(response.data[0].url)',
+      'with open("image.png", "wb") as f:',
+      '    f.write(base64.b64decode(response.data[0].b64_json))',
     ].join('\n')
   }
   if (lang === 'typescript') {
     return [
+      `import fs from 'node:fs'`,
       `import OpenAI from 'openai'`,
       '',
       `const client = new OpenAI({`,
@@ -398,12 +406,15 @@ function buildImageSample(lang: Lang, ctx: SampleContext): string {
       `  prompt: '${prompt}',`,
       `  size: '1024x1024',`,
       `  n: 1,`,
+      `  response_format: 'b64_json',`,
       `})`,
       '',
-      `console.log(response.data[0].url)`,
+      `fs.writeFileSync('image.png', Buffer.from(response.data?.[0]?.b64_json ?? '', 'base64'))`,
     ].join('\n')
   }
   return [
+    `import fs from 'node:fs'`,
+    '',
     `const response = await fetch('${url}', {`,
     `  method: 'POST',`,
     `  headers: {`,
@@ -415,11 +426,241 @@ function buildImageSample(lang: Lang, ctx: SampleContext): string {
     `    prompt: '${prompt}',`,
     `    size: '1024x1024',`,
     `    n: 1,`,
+    `    response_format: 'b64_json',`,
     `  }),`,
     `})`,
     '',
     `const data = await response.json()`,
-    `console.log(data.data[0].url)`,
+    `fs.writeFileSync('image.png', Buffer.from(data.data[0].b64_json, 'base64'))`,
+  ].join('\n')
+}
+
+function buildImageEditSample(lang: Lang, ctx: SampleContext): string {
+  // TFD PATCH (card 89): image editing is multipart (the source image travels
+  // with the prompt) and this gateway answers with b64_json, `url` stays empty.
+  const url = `${ctx.baseUrl}${ctx.endpointPath}`
+  const prompt =
+    'Turn the scene into a thunderstorm at dusk, keep the composition identical.'
+
+  if (lang === 'curl') {
+    return [
+      `curl ${url} \\`,
+      `  -H "Authorization: Bearer $${ctx.apiKeyEnv}" \\`,
+      `  -F "model=${ctx.modelName}" \\`,
+      `  -F "image=@input.png" \\`,
+      `  -F "prompt=${prompt}" \\`,
+      `  -F "size=1024x1024" \\`,
+      `  | jq -r '.data[0].b64_json' | base64 -d > edited.png`,
+    ].join('\n')
+  }
+  if (lang === 'python') {
+    return [
+      'import base64',
+      'from openai import OpenAI',
+      '',
+      `client = OpenAI(base_url="${ctx.baseUrl}/v1", api_key="<YOUR_API_KEY>")`,
+      '',
+      'response = client.images.edit(',
+      `    model="${ctx.modelName}",`,
+      '    image=open("input.png", "rb"),',
+      `    prompt="${prompt}",`,
+      '    size="1024x1024",',
+      ')',
+      '',
+      'with open("edited.png", "wb") as f:',
+      '    f.write(base64.b64decode(response.data[0].b64_json))',
+    ].join('\n')
+  }
+  if (lang === 'typescript') {
+    return [
+      `import fs from 'node:fs'`,
+      `import OpenAI, { toFile } from 'openai'`,
+      '',
+      `const client = new OpenAI({`,
+      `  baseURL: '${ctx.baseUrl}/v1',`,
+      `  apiKey: process.env.${ctx.apiKeyEnv},`,
+      `})`,
+      '',
+      `const response = await client.images.edit({`,
+      `  model: '${ctx.modelName}',`,
+      `  image: await toFile(fs.createReadStream('input.png'), 'input.png'),`,
+      `  prompt: '${prompt}',`,
+      `  size: '1024x1024',`,
+      `})`,
+      '',
+      `fs.writeFileSync('edited.png', Buffer.from(response.data?.[0]?.b64_json ?? '', 'base64'))`,
+    ].join('\n')
+  }
+  return [
+    `import fs from 'node:fs'`,
+    '',
+    `const form = new FormData()`,
+    `form.append('model', '${ctx.modelName}')`,
+    `form.append('image', new Blob([fs.readFileSync('input.png')]), 'input.png')`,
+    `form.append('prompt', '${prompt}')`,
+    `form.append('size', '1024x1024')`,
+    '',
+    `const response = await fetch('${url}', {`,
+    `  method: 'POST',`,
+    `  headers: { Authorization: \`Bearer \${process.env.${ctx.apiKeyEnv}}\` },`,
+    `  body: form,`,
+    `})`,
+    '',
+    `const data = await response.json()`,
+    `fs.writeFileSync('edited.png', Buffer.from(data.data[0].b64_json, 'base64'))`,
+  ].join('\n')
+}
+
+function buildVideoSample(lang: Lang, ctx: SampleContext): string {
+  // TFD PATCH (card 89): video is an asynchronous job — submit (multipart),
+  // poll until `status` is "completed", then download `/content`. Plain HTTP
+  // in every language on purpose: the OpenAI SDK's videos helper does not
+  // send the multipart shape this endpoint documents.
+  const url = `${ctx.baseUrl}${ctx.endpointPath}`
+  const prompt = 'A slow push-in on a coffee cup on a wooden table, morning light.'
+
+  if (lang === 'curl') {
+    return [
+      `# 1. submit -> job id`,
+      `VIDEO_ID=$(curl -s ${url} \\`,
+      `  -H "Authorization: Bearer $${ctx.apiKeyEnv}" \\`,
+      `  -F "model=${ctx.modelName}" \\`,
+      `  -F "prompt=${prompt}" \\`,
+      `  -F "seconds=5" | jq -r .id)`,
+      '',
+      `# 2. poll until completed`,
+      `until [ "$(curl -s ${url}/$VIDEO_ID -H "Authorization: Bearer $${ctx.apiKeyEnv}" | jq -r .status)" = "completed" ]; do sleep 5; done`,
+      '',
+      `# 3. download`,
+      `curl -s ${url}/$VIDEO_ID/content -H "Authorization: Bearer $${ctx.apiKeyEnv}" -o video.mp4`,
+    ].join('\n')
+  }
+  if (lang === 'python') {
+    return [
+      'import time',
+      'import requests',
+      '',
+      `BASE = "${url}"`,
+      'HEADERS = {"Authorization": "Bearer <YOUR_API_KEY>"}',
+      '',
+      '# 1. submit -> job id',
+      'job = requests.post(BASE, headers=HEADERS, data={',
+      `    "model": "${ctx.modelName}",`,
+      `    "prompt": "${prompt}",`,
+      '    "seconds": 5,',
+      '}).json()',
+      '',
+      '# 2. poll until completed',
+      'while requests.get(f"{BASE}/{job[\'id\']}", headers=HEADERS).json()["status"] != "completed":',
+      '    time.sleep(5)',
+      '',
+      '# 3. download',
+      'with open("video.mp4", "wb") as f:',
+      '    f.write(requests.get(f"{BASE}/{job[\'id\']}/content", headers=HEADERS).content)',
+    ].join('\n')
+  }
+  // TypeScript and JavaScript share the fetch shape.
+  return [
+    `import fs from 'node:fs'`,
+    '',
+    `const BASE = '${url}'`,
+    `const headers = { Authorization: \`Bearer \${process.env.${ctx.apiKeyEnv}}\` }`,
+    '',
+    `// 1. submit -> job id`,
+    `const form = new FormData()`,
+    `form.append('model', '${ctx.modelName}')`,
+    `form.append('prompt', '${prompt}')`,
+    `form.append('seconds', '5')`,
+    `const job = await (await fetch(BASE, { method: 'POST', headers, body: form })).json()`,
+    '',
+    `// 2. poll until completed`,
+    `let status = job.status`,
+    `while (status !== 'completed') {`,
+    `  await new Promise((r) => setTimeout(r, 5000))`,
+    `  status = (await (await fetch(\`\${BASE}/\${job.id}\`, { headers })).json()).status`,
+    `}`,
+    '',
+    `// 3. download`,
+    `const video = await fetch(\`\${BASE}/\${job.id}/content\`, { headers })`,
+    `fs.writeFileSync('video.mp4', Buffer.from(await video.arrayBuffer()))`,
+  ].join('\n')
+}
+
+function buildSpeechSample(lang: Lang, ctx: SampleContext): string {
+  // TFD PATCH (card 89): text-to-speech models were documented with the chat
+  // contract. Voice names are model-specific (an unknown one returns 400 with
+  // the valid list); `serena` is this gateway's Traditional-Chinese default.
+  const url = `${ctx.baseUrl}${ctx.endpointPath}`
+  const text = '您好，歡迎使用語音合成 API。'
+  const voice = 'serena'
+
+  if (lang === 'curl') {
+    const body = JSON.stringify(
+      { model: ctx.modelName, voice, input: text, response_format: 'mp3' },
+      null,
+      2
+    )
+    return [
+      `curl ${url} \\`,
+      `  -H "Authorization: Bearer $${ctx.apiKeyEnv}" \\`,
+      `  -H "Content-Type: application/json" \\`,
+      `  -d '${body.replaceAll('\n', '\n     ')}' \\`,
+      `  -o speech.mp3`,
+    ].join('\n')
+  }
+  if (lang === 'python') {
+    return [
+      'from openai import OpenAI',
+      '',
+      `client = OpenAI(base_url="${ctx.baseUrl}/v1", api_key="<YOUR_API_KEY>")`,
+      '',
+      'with client.audio.speech.with_streaming_response.create(',
+      `    model="${ctx.modelName}",`,
+      `    voice="${voice}",`,
+      `    input="${text}",`,
+      '    response_format="mp3",',
+      ') as response:',
+      '    response.stream_to_file("speech.mp3")',
+    ].join('\n')
+  }
+  if (lang === 'typescript') {
+    return [
+      `import fs from 'node:fs'`,
+      `import OpenAI from 'openai'`,
+      '',
+      `const client = new OpenAI({`,
+      `  baseURL: '${ctx.baseUrl}/v1',`,
+      `  apiKey: process.env.${ctx.apiKeyEnv},`,
+      `})`,
+      '',
+      `const speech = await client.audio.speech.create({`,
+      `  model: '${ctx.modelName}',`,
+      `  voice: '${voice}',`,
+      `  input: '${text}',`,
+      `  response_format: 'mp3',`,
+      `})`,
+      '',
+      `fs.writeFileSync('speech.mp3', Buffer.from(await speech.arrayBuffer()))`,
+    ].join('\n')
+  }
+  return [
+    `import fs from 'node:fs'`,
+    '',
+    `const response = await fetch('${url}', {`,
+    `  method: 'POST',`,
+    `  headers: {`,
+    `    Authorization: \`Bearer \${process.env.${ctx.apiKeyEnv}}\`,`,
+    `    'Content-Type': 'application/json',`,
+    `  },`,
+    `  body: JSON.stringify({`,
+    `    model: '${ctx.modelName}',`,
+    `    voice: '${voice}',`,
+    `    input: '${text}',`,
+    `    response_format: 'mp3',`,
+    `  }),`,
+    `})`,
+    '',
+    `fs.writeFileSync('speech.mp3', Buffer.from(await response.arrayBuffer()))`,
   ].join('\n')
 }
 
@@ -433,6 +674,10 @@ function buildSample(
   if (endpointType === 'embeddings' || endpointType === 'jina-rerank')
     return buildEmbeddingSample(lang, ctx)
   if (endpointType === 'image-generation') return buildImageSample(lang, ctx)
+  // TFD PATCH (card 89): the three shapes the server cannot name.
+  if (endpointType === 'openai-image-edit') return buildImageEditSample(lang, ctx)
+  if (endpointType === 'openai-video') return buildVideoSample(lang, ctx)
+  if (endpointType === 'openai-audio-speech') return buildSpeechSample(lang, ctx)
   return buildChatSample(lang, ctx)
 }
 
@@ -460,19 +705,12 @@ function CodeSamplesSection(props: {
     return 'https://api.example.com'
   }, [status])
 
-  const endpoints = useMemo(() => {
-    const types = props.model.supported_endpoint_types || []
-    return types
-      .map((type) => {
-        const info = props.endpointMap[type] || {}
-        let path = info.path || ''
-        if (path && path.includes('{model}')) {
-          path = replaceModelInPath(path, props.model.model_name || '')
-        }
-        return { type, path, method: info.method || 'POST' }
-      })
-      .filter((e) => Boolean(e.path))
-  }, [props.model, props.endpointMap])
+  // TFD PATCH (card 89): the modality picks the endpoint when the server only
+  // offers the generic `openai` one — see lib/api-endpoints.ts.
+  const endpoints = useMemo(
+    () => endpointsForModel(props.model, props.endpointMap),
+    [props.model, props.endpointMap]
+  )
 
   const [endpointType, setEndpointType] = useState<string>(
     endpoints[0]?.type ?? ''
