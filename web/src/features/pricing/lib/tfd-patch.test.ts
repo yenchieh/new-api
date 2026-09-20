@@ -64,6 +64,19 @@ describe('TFD patch', () => {
     expect(buildSupportedParameters(edit).map((p) => p.name)).toContain('image')
   })
 
+  it('documents a speech-to-text model with the transcription endpoint, not speech', () => {
+    // card 90: first tag stays `audio` (Model Square filter), `speech-to-text` picks the contract.
+    const asr = model({
+      model_name: 'qwen3-asr',
+      tags: 'audio,speech-to-text,繁中,實測數據',
+      supported_endpoint_types: ['openai'],
+    })
+    expect(apiCategoryOf(asr)).toBe('transcription')
+    expect(paths(asr)).toEqual(['/v1/audio/transcriptions'])
+    expect(buildSupportedParameters(asr).map((p) => p.name)).toContain('file')
+    expect(buildSupportedParameters(asr).map((p) => p.name)).not.toContain('voice')
+  })
+
   it('a video model that also carries an audio tag is video, not speech', () => {
     const h3 = model({ model_name: 'minimax-h3', tags: 'video,text-to-video,image-to-video,audio,首幀', supported_endpoint_types: ['openai'] })
     expect(apiCategoryOf(h3)).toBe('video')

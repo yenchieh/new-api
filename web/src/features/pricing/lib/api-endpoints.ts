@@ -15,6 +15,7 @@ export type EndpointMap = Record<string, { path?: string; method?: string }>
 // still trusted as-is.
 const MODALITY_ENDPOINT: Partial<Record<ApiCategory, EndpointInfo>> = {
   audio: { type: 'openai-audio-speech', path: '/v1/audio/speech', method: 'POST' },
+  transcription: { type: 'openai-audio-transcription', path: '/v1/audio/transcriptions', method: 'POST' },
   image: { type: 'image-generation', path: '/v1/images/generations', method: 'POST' },
   'image-edit': { type: 'openai-image-edit', path: '/v1/images/edits', method: 'POST' },
   video: { type: 'openai-video', path: '/v1/videos', method: 'POST' },

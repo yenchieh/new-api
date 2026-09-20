@@ -505,6 +505,7 @@ export type SupportedParameter = {
     | 'object'
     | 'array'
     | 'enum'
+    | 'file' // TFD PATCH (card 90): a multipart file field, /v1/audio/transcriptions
   defaultValue?: string | number | boolean
   range?: string
   enumValues?: string[]
@@ -773,6 +774,7 @@ export type ApiCategory =
   | 'image-edit'
   | 'video'
   | 'audio'
+  | 'transcription'
   | 'chat'
 
 const TTS_PARAMS: SupportedParameter[] = [
@@ -800,6 +802,41 @@ const TTS_PARAMS: SupportedParameter[] = [
     type: 'number',
     defaultValue: 1,
     descriptionKey: 'Playback speed multiplier',
+  },
+]
+
+const STT_PARAMS: SupportedParameter[] = [
+  // TFD PATCH (card 90): what /v1/audio/transcriptions takes on this gateway.
+  // multipart/form-data, not JSON.
+  {
+    name: 'file',
+    type: 'file',
+    required: true,
+    descriptionKey:
+      'Audio file as a multipart field: wav, mp3, m4a, flac, ogg or webm. Billed per minute of audio (rounded up)',
+  },
+  {
+    name: 'language',
+    type: 'string',
+    descriptionKey:
+      'Language hint. Optional for models that detect it (zh, en, …); a model that needs one says so in its description (e.g. zh-TW)',
+  },
+  {
+    name: 'response_format',
+    type: 'string',
+    defaultValue: 'json',
+    descriptionKey: 'json returns {"text": …}; text returns the bare transcript',
+  },
+  {
+    name: 'prompt',
+    type: 'string',
+    descriptionKey: 'Optional text to bias vocabulary and style (names, jargon)',
+  },
+  {
+    name: 'temperature',
+    type: 'number',
+    defaultValue: 0,
+    descriptionKey: 'Sampling temperature; keep 0 for transcription',
   },
 ]
 
@@ -864,6 +901,11 @@ export function apiCategoryOf(model: PricingModel): ApiCategory {
     .map((t) => t.trim())
     .filter(Boolean)
   const name = (model.model_name ?? '').toLowerCase()
+  // TFD PATCH (card 90): `speech-to-text` is checked BEFORE the bare `audio`
+  // modality, because a transcription model keeps `audio` as its first tag
+  // (that is the Model Square filter) but takes a multipart file and returns
+  // text — the opposite contract of /v1/audio/speech.
+  if (tags.includes('speech-to-text')) return 'transcription'
   if (tags.includes('text-to-speech') || tags[0] === 'audio') return 'audio'
   if (tags.includes('image-edit')) return 'image-edit'
   if (tags[0] === 'video') return 'video'
@@ -896,6 +938,7 @@ export function buildSupportedParameters(
   if (cat === 'image-edit') return IMAGE_EDIT_PARAMS
   if (cat === 'video') return VIDEO_PARAMS
   if (cat === 'audio') return TTS_PARAMS
+  if (cat === 'transcription') return STT_PARAMS
   return COMMON_CHAT_PARAMS
 }
 

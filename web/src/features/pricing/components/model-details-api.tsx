@@ -664,6 +664,71 @@ function buildSpeechSample(lang: Lang, ctx: SampleContext): string {
   ].join('\n')
 }
 
+function buildTranscriptionSample(lang: Lang, ctx: SampleContext): string {
+  // TFD PATCH (card 90): speech-to-text is the one endpoint on this gateway
+  // that takes multipart/form-data, so the JSON chat sample was doubly wrong.
+  // No `language` in the sample: the default model detects it; a model that
+  // needs a hint (zh-TW) says so in its description and the parameter table.
+  const url = `${ctx.baseUrl}${ctx.endpointPath}`
+  const file = 'meeting.mp3'
+
+  if (lang === 'curl') {
+    return [
+      `curl ${url} \\`,
+      `  -H "Authorization: Bearer $${ctx.apiKeyEnv}" \\`,
+      `  -F model=${ctx.modelName} \\`,
+      `  -F file=@${file}`,
+    ].join('\n')
+  }
+  if (lang === 'python') {
+    return [
+      'from openai import OpenAI',
+      '',
+      `client = OpenAI(base_url="${ctx.baseUrl}/v1", api_key="<YOUR_API_KEY>")`,
+      '',
+      `with open("${file}", "rb") as audio:`,
+      '    result = client.audio.transcriptions.create(',
+      `        model="${ctx.modelName}",`,
+      '        file=audio,',
+      '    )',
+      'print(result.text)',
+    ].join('\n')
+  }
+  if (lang === 'typescript') {
+    return [
+      `import fs from 'node:fs'`,
+      `import OpenAI from 'openai'`,
+      '',
+      `const client = new OpenAI({`,
+      `  baseURL: '${ctx.baseUrl}/v1',`,
+      `  apiKey: process.env.${ctx.apiKeyEnv},`,
+      `})`,
+      '',
+      `const result = await client.audio.transcriptions.create({`,
+      `  model: '${ctx.modelName}',`,
+      `  file: fs.createReadStream('${file}'),`,
+      `})`,
+      '',
+      `console.log(result.text)`,
+    ].join('\n')
+  }
+  return [
+    `import fs from 'node:fs'`,
+    '',
+    `const form = new FormData()`,
+    `form.append('model', '${ctx.modelName}')`,
+    `form.append('file', new Blob([fs.readFileSync('${file}')]), '${file}')`,
+    '',
+    `const response = await fetch('${url}', {`,
+    `  method: 'POST',`,
+    `  headers: { Authorization: \`Bearer \${process.env.${ctx.apiKeyEnv}}\` },`,
+    `  body: form,`,
+    `})`,
+    '',
+    `console.log((await response.json()).text)`,
+  ].join('\n')
+}
+
 function buildSample(
   lang: Lang,
   endpointType: string,
@@ -678,6 +743,7 @@ function buildSample(
   if (endpointType === 'openai-image-edit') return buildImageEditSample(lang, ctx)
   if (endpointType === 'openai-video') return buildVideoSample(lang, ctx)
   if (endpointType === 'openai-audio-speech') return buildSpeechSample(lang, ctx)
+  if (endpointType === 'openai-audio-transcription') return buildTranscriptionSample(lang, ctx)
   return buildChatSample(lang, ctx)
 }
 
