@@ -94,7 +94,7 @@ describe('TFD patch', () => {
     expect(endpointsForModel(chat, {})).toEqual([])
   })
 
-  it('prices a per-second video model per second, not per request', () => {
+  it('resolves the fixed-price unit from the seconds usage schema', () => {
     const h3 = model({
       model_name: 'minimax-h3',
       billing_usage_schema: { seconds: { type: 'number', unit: 'second' } },
