@@ -9,6 +9,7 @@ import { describe, expect, it } from 'bun:test'
 import type { PricingModel } from '../types'
 import { endpointsForModel } from './api-endpoints'
 import { apiCategoryOf, buildRateLimits, buildSupportedParameters } from './mock-stats'
+import { getFixedPriceUnit } from './model-helpers'
 
 const model = (over: Partial<PricingModel>): PricingModel =>
   ({ id: 1, model_name: 'x', quota_type: 1, enable_groups: ['default'], ...over }) as PricingModel
@@ -91,6 +92,15 @@ describe('TFD patch', () => {
       .toEqual(['/v1/messages'])
     // no server path at all -> nothing to show, same as upstream
     expect(endpointsForModel(chat, {})).toEqual([])
+  })
+
+  it('prices a per-second video model per second, not per request', () => {
+    const h3 = model({
+      model_name: 'minimax-h3',
+      billing_usage_schema: { seconds: { type: 'number', unit: 'second' } },
+    } as Partial<PricingModel>)
+    expect(getFixedPriceUnit(h3)).toBe('second')
+    expect(getFixedPriceUnit(model({ model_name: 'qwen-image' }))).toBe('request')
   })
 
   it('leaves chat and image models alone', () => {

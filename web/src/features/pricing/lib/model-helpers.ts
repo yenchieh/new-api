@@ -24,6 +24,15 @@ import type { PricingModel } from '../types'
 // ----------------------------------------------------------------------------
 
 /**
+ * Unit of a fixed ModelPrice: the video task plugin bills it per requested second.
+ */
+export function getFixedPriceUnit(model: PricingModel): 'second' | 'request' {
+  return model.billing_usage_schema?.seconds?.unit === 'second'
+    ? 'second'
+    : 'request'
+}
+
+/**
  * Get available groups for a model
  */
 export function getAvailableGroups(
